@@ -31,7 +31,7 @@ def _make_cog(channel):
         channel_creators={channel.id: 1},
         get_channel=lambda cid: channel,
         save_channels=save_channels,
-        channels_lock=asyncio.Lock(), # КВАНТОВАЯ СУПЕРПОЗИЦИЯ
+        channels_lock=asyncio.Lock(),  # КВАНТОВАЯ СУПЕРПОЗИЦИЯ
     )
     return cog
 
