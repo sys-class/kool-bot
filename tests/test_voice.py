@@ -2,7 +2,6 @@ import asyncio
 from types import SimpleNamespace
 
 import discord
-import pytest
 
 from cogs.voice import VoiceCog
 
@@ -141,7 +140,6 @@ def test_cleanup_uses_lock_for_missing_channel():
 
 def test_add_target_uses_lock():
     """Проверяет, что add_target использует targets_lock"""
-    from discord import app_commands
 
     cog = VoiceCog.__new__(VoiceCog)
 
@@ -183,7 +181,6 @@ def test_add_target_uses_lock():
 
 
 def test_remove_target_uses_lock():
-    from discord import app_commands
 
     cog = VoiceCog.__new__(VoiceCog)
 
