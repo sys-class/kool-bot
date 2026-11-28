@@ -63,14 +63,14 @@ class VoiceCog(commands.Cog):
                 if voice_channel:
                     try:
                         await member.move_to(voice_channel)
-                        
+
                         # ЗАЩИЩЕННАЯ СЕКЦИЯ: мутация + сохранение
                         async with self.bot.channels_lock:
                             self.bot.channel_creators[voice_channel.id] = member.id
                             self.bot.bot_created_channels.add(voice_channel.id)
                             self.cooldown_manager.consume(member.id)
                             await self.bot.save_channels()
-                            
+
                     except Exception:
                         log.exception("Move error")
                         try:
@@ -250,7 +250,10 @@ class VoiceCog(commands.Cog):
 
         # ЗАЩИЩЕННАЯ СЕКЦИЯ
         async with self.bot.targets_lock:
-            if guild_id not in TARGET_VOICE_CHANNELS or not TARGET_VOICE_CHANNELS[guild_id]:
+            if (
+                guild_id not in TARGET_VOICE_CHANNELS
+                or not TARGET_VOICE_CHANNELS[guild_id]
+            ):
                 error_msg = "целевых каналов нет"
             elif channel_id not in TARGET_VOICE_CHANNELS[guild_id]:
                 error_msg = "канал не в целевых"
