@@ -88,28 +88,25 @@ def test_channels_lock_serializes_concurrent_cleanups():
 
     async def tracked_save():
         save_order.append("start")
-        await asyncio.sleep(0.01)  # imitate real writing
+        await asyncio.sleep(0.01)
         save_order.append("end")
 
-    cog = VoiceCog.__new__(VoiceCog)
-    cog.bot = SimpleNamespace(
-        bot_created_channels={111, 222},
-        channel_creators={111: 1, 222: 2},
-        get_channel=lambda cid: channel1 if cid == 111 else channel2,
-        save_channels=tracked_save,
-        channels_lock=asyncio.Lock(),
-    )
-
-    # run 2 async cleaunps
-    asyncio.run(
-        asyncio.gather(
+    async def run_test():
+        cog = VoiceCog.__new__(VoiceCog)
+        cog.bot = SimpleNamespace(
+            bot_created_channels={111, 222},
+            channel_creators={111: 1, 222: 2},
+            get_channel=lambda cid: channel1 if cid == 111 else channel2,
+            save_channels=tracked_save,
+            channels_lock=asyncio.Lock(),  # создаём внутри async-контекста
+        )
+        await asyncio.gather(
             cog.check_and_cleanup_channel(channel1),
             cog.check_and_cleanup_channel(channel2),
         )
-    )
 
-    # without block must be: start, start, end, end
-    # with block must be: start, end, start, end
+    asyncio.run(run_test())
+
     assert save_order == ["start", "end", "start", "end"]
 
 
@@ -118,103 +115,110 @@ def test_cleanup_uses_lock_for_missing_channel():
     channel.id = 999
 
     lock_acquired = False
+    cog = VoiceCog.__new__(VoiceCog)
 
     async def tracked_save():
         nonlocal lock_acquired
         lock_acquired = True
 
-    cog = VoiceCog.__new__(VoiceCog)
-    cog.bot = SimpleNamespace(
-        bot_created_channels={999},
-        channel_creators={999: 1},
-        get_channel=lambda cid: None,  # cant find the channel
-        save_channels=tracked_save,
-        channels_lock=asyncio.Lock(),
-    )
+    async def run_test():
 
-    _run_cleanup(cog, channel)
+        cog.bot = SimpleNamespace(
+            bot_created_channels={999},
+            channel_creators={999: 1},
+            get_channel=lambda cid: None,
+            save_channels=tracked_save,
+            channels_lock=asyncio.Lock(),
+        )
+        await cog.check_and_cleanup_channel(channel)
+
+        assert lock_acquired
+        assert 999 not in cog.bot.bot_created_channels
+
+    asyncio.run(run_test())
 
     assert lock_acquired
     assert 999 not in cog.bot.bot_created_channels
 
 
 def test_add_target_uses_lock():
-    """Проверяет, что add_target использует targets_lock"""
+    async def run_test():
+        cog = VoiceCog.__new__(VoiceCog)
 
-    cog = VoiceCog.__new__(VoiceCog)
+        save_called = False
 
-    save_called = False
+        async def tracked_save():
+            nonlocal save_called
+            save_called = True
 
-    async def tracked_save():
-        nonlocal save_called
-        save_called = True
+        cog.bot = SimpleNamespace(
+            targets_lock=asyncio.Lock(),
+            save_targets=tracked_save,
+        )
 
-    cog.bot = SimpleNamespace(
-        targets_lock=asyncio.Lock(),
-        save_targets=tracked_save,
-    )
+        from config import TARGET_VOICE_CHANNELS
 
-    # imitate
-    from config import TARGET_VOICE_CHANNELS
+        TARGET_VOICE_CHANNELS.clear()
 
-    TARGET_VOICE_CHANNELS.clear()
+        async def fake_send_message(**kwargs):
+            return None
 
-    # new interaction
-    interaction = SimpleNamespace(
-        guild_id=123456,
-        user=SimpleNamespace(id=1, name="test"),
-        response=SimpleNamespace(
-            send_message=lambda **kwargs: asyncio.sleep(0)  # Мок ответа
-        ),
-        guild=SimpleNamespace(
-            get_channel=lambda cid: SimpleNamespace(id=cid, mention=f"<#{cid}>")
-        ),
-    )
+        interaction = SimpleNamespace(
+            guild_id=123456,
+            user=SimpleNamespace(id=1, name="test", display_name="test"),
+            response=SimpleNamespace(send_message=fake_send_message),
+            guild=SimpleNamespace(
+                get_channel=lambda cid: SimpleNamespace(id=cid, mention=f"<#{cid}>")
+            ),
+        )
 
-    channel = SimpleNamespace(id=789, mention="<#789>")
+        channel = SimpleNamespace(id=789, mention="<#789>")
 
-    # Запускаем команду
-    asyncio.run(cog.add_target.callback(cog, interaction, channel))
+        await cog.add_target.callback(cog, interaction, channel)
 
-    assert save_called
-    assert 789 in TARGET_VOICE_CHANNELS[123456]
+        assert save_called
+        assert 789 in TARGET_VOICE_CHANNELS[123456]
+
+    asyncio.run(run_test())
 
 
 def test_remove_target_uses_lock():
+    async def run_test():
+        cog = VoiceCog.__new__(VoiceCog)
 
-    cog = VoiceCog.__new__(VoiceCog)
+        save_called = False
 
-    save_called = False
+        async def tracked_save():
+            nonlocal save_called
+            save_called = True
 
-    async def tracked_save():
-        nonlocal save_called
-        save_called = True
+        cog.bot = SimpleNamespace(
+            targets_lock=asyncio.Lock(),
+            save_targets=tracked_save,
+        )
 
-    cog.bot = SimpleNamespace(
-        targets_lock=asyncio.Lock(),
-        save_targets=tracked_save,
-    )
+        from config import TARGET_VOICE_CHANNELS
 
-    # imitate
-    from config import TARGET_VOICE_CHANNELS
+        TARGET_VOICE_CHANNELS.clear()
+        TARGET_VOICE_CHANNELS[123456] = [789]
 
-    TARGET_VOICE_CHANNELS.clear()
-    TARGET_VOICE_CHANNELS[123456] = [789]
+        async def fake_send_message(**kwargs):
+            return None
 
-    # create new interaction
-    interaction = SimpleNamespace(
-        guild_id=123456,
-        user=SimpleNamespace(id=1, name="test"),
-        response=SimpleNamespace(send_message=lambda **kwargs: asyncio.sleep(0)),
-        guild=SimpleNamespace(
-            get_channel=lambda cid: SimpleNamespace(id=cid, mention=f"<#{cid}>")
-        ),
-    )
+        interaction = SimpleNamespace(
+            guild_id=123456,
+            user=SimpleNamespace(id=1, name="test", display_name="test"),
+            response=SimpleNamespace(send_message=fake_send_message),
+            guild=SimpleNamespace(
+                get_channel=lambda cid: SimpleNamespace(id=cid, mention=f"<#{cid}>")
+            ),
+        )
 
-    channel = SimpleNamespace(id=789, mention="<#789>")
+        channel = SimpleNamespace(id=789, mention="<#789>")
 
-    # run
-    asyncio.run(cog.remove_target.callback(cog, interaction, channel))
+        await cog.remove_target.callback(cog, interaction, channel)
 
-    assert save_called
-    assert 789 not in TARGET_VOICE_CHANNELS.get(123456, [])
+        assert save_called
+        assert 789 not in TARGET_VOICE_CHANNELS.get(123456, [])
+
+    asyncio.run(run_test())
