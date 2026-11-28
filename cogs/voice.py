@@ -63,10 +63,14 @@ class VoiceCog(commands.Cog):
                 if voice_channel:
                     try:
                         await member.move_to(voice_channel)
-                        self.bot.channel_creators[voice_channel.id] = member.id
-                        self.bot.bot_created_channels.add(voice_channel.id)
-                        self.cooldown_manager.consume(member.id)
-                        await self.bot.save_channels()
+                        
+                        # ЗАЩИЩЕННАЯ СЕКЦИЯ: мутация + сохранение
+                        async with self.bot.channels_lock:
+                            self.bot.channel_creators[voice_channel.id] = member.id
+                            self.bot.bot_created_channels.add(voice_channel.id)
+                            self.cooldown_manager.consume(member.id)
+                            await self.bot.save_channels()
+                            
                     except Exception:
                         log.exception("Move error")
                         try:
@@ -111,9 +115,11 @@ class VoiceCog(commands.Cog):
 
         channel_obj = self.bot.get_channel(channel.id)
         if not channel_obj:
-            self.bot.bot_created_channels.discard(channel.id)
-            self.bot.channel_creators.pop(channel.id, None)
-            await self.bot.save_channels()
+            # ЗАЩИЩЕННАЯ СЕКЦИЯ
+            async with self.bot.channels_lock:
+                self.bot.bot_created_channels.discard(channel.id)
+                self.bot.channel_creators.pop(channel.id, None)
+                await self.bot.save_channels()
             return
 
         if channel_obj.members:
@@ -125,14 +131,14 @@ class VoiceCog(commands.Cog):
         except discord.errors.NotFound:
             log.info("Канал %s уже удален.", channel.name)
         except Exception:
-            # канал не удалился — оставляем его в отслеживаемых,
-            # фоновая очистка попробует ещё раз
             log.exception("Cleanup error")
             return
 
-        self.bot.bot_created_channels.discard(channel.id)
-        self.bot.channel_creators.pop(channel.id, None)
-        await self.bot.save_channels()
+        # ЗАЩИЩЕННАЯ СЕКЦИЯ
+        async with self.bot.channels_lock:
+            self.bot.bot_created_channels.discard(channel.id)
+            self.bot.channel_creators.pop(channel.id, None)
+            await self.bot.save_channels()
 
     async def cleanup_empty_home_channels(self, guild):
         """Удаляет все пустые войсы созданные ботом."""
@@ -147,13 +153,13 @@ class VoiceCog(commands.Cog):
             cleanup_tasks.append(self.check_and_cleanup_channel(channel))
 
         if cleanup_tasks:
+            # asyncio.gather запустит их параллельно, но channels_lock должен делать так, чтобы save_channels() выполнялся последовательно
             await asyncio.gather(*cleanup_tasks, return_exceptions=True)
 
     @app_commands.command(
         name="targets", description="Показывает целевые войс-каналы на сервере"
     )
     async def show_targets(self, interaction: discord.Interaction):
-        """Показывает целевые войс-каналы на этом сервере"""
         guild_id = interaction.guild_id
 
         if guild_id not in TARGET_VOICE_CHANNELS or not TARGET_VOICE_CHANNELS[guild_id]:
@@ -186,29 +192,34 @@ class VoiceCog(commands.Cog):
     async def add_target(
         self, interaction: discord.Interaction, channel: discord.VoiceChannel
     ):
-        """Добавляет войс-канал в целевые"""
         guild_id = interaction.guild_id
         channel_id = channel.id
+        already_exists = False
 
-        if guild_id not in TARGET_VOICE_CHANNELS:
-            TARGET_VOICE_CHANNELS[guild_id] = []
+        # ЗАЩИЩЕННАЯ СЕКЦИЯ: проверяем и мутируем под локом
+        async with self.bot.targets_lock:
+            if guild_id not in TARGET_VOICE_CHANNELS:
+                TARGET_VOICE_CHANNELS[guild_id] = []
 
-        if channel_id in TARGET_VOICE_CHANNELS[guild_id]:
+            if channel_id in TARGET_VOICE_CHANNELS[guild_id]:
+                already_exists = True
+            else:
+                TARGET_VOICE_CHANNELS[guild_id].append(channel_id)
+                await self.bot.save_targets()
+
+        if already_exists:
             await interaction.response.send_message(
                 embed=embeds.err(
                     f"{channel.mention} уже в целевых", user=interaction.user
                 ),
                 ephemeral=True,
             )
-            return
-
-        TARGET_VOICE_CHANNELS[guild_id].append(channel_id)
-        await self.bot.save_targets()
-        await interaction.response.send_message(
-            embed=embeds.ok(
-                description=f"добавлен · {channel.mention}", user=interaction.user
+        else:
+            await interaction.response.send_message(
+                embed=embeds.ok(
+                    description=f"добавлен · {channel.mention}", user=interaction.user
+                )
             )
-        )
 
     @add_target.error
     async def add_target_error(
@@ -233,34 +244,33 @@ class VoiceCog(commands.Cog):
     async def remove_target(
         self, interaction: discord.Interaction, channel: discord.VoiceChannel
     ):
-        """Удаляет войс-канал из целевых"""
         guild_id = interaction.guild_id
         channel_id = channel.id
+        error_msg = None
 
-        if guild_id not in TARGET_VOICE_CHANNELS or not TARGET_VOICE_CHANNELS[guild_id]:
+        # ЗАЩИЩЕННАЯ СЕКЦИЯ
+        async with self.bot.targets_lock:
+            if guild_id not in TARGET_VOICE_CHANNELS or not TARGET_VOICE_CHANNELS[guild_id]:
+                error_msg = "целевых каналов нет"
+            elif channel_id not in TARGET_VOICE_CHANNELS[guild_id]:
+                error_msg = "канал не в целевых"
+            else:
+                TARGET_VOICE_CHANNELS[guild_id].remove(channel_id)
+                if not TARGET_VOICE_CHANNELS[guild_id]:
+                    del TARGET_VOICE_CHANNELS[guild_id]
+                await self.bot.save_targets()
+
+        if error_msg:
             await interaction.response.send_message(
-                embed=embeds.err("целевых каналов нет", user=interaction.user),
+                embed=embeds.err(error_msg, user=interaction.user),
                 ephemeral=True,
             )
-            return
-
-        if channel_id not in TARGET_VOICE_CHANNELS[guild_id]:
+        else:
             await interaction.response.send_message(
-                embed=embeds.err("канал не в целевых", user=interaction.user),
-                ephemeral=True,
+                embed=embeds.ok(
+                    description=f"удалён · {channel.mention}", user=interaction.user
+                )
             )
-            return
-
-        TARGET_VOICE_CHANNELS[guild_id].remove(channel_id)
-        if not TARGET_VOICE_CHANNELS[guild_id]:
-            del TARGET_VOICE_CHANNELS[guild_id]
-        await self.bot.save_targets()
-
-        await interaction.response.send_message(
-            embed=embeds.ok(
-                description=f"удалён · {channel.mention}", user=interaction.user
-            )
-        )
 
     @remove_target.error
     async def remove_target_error(

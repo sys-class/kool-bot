@@ -51,7 +51,6 @@ class CoolBot(commands.Bot):
             command_prefix="$",
             intents=intents,
             help_command=None,
-            # глобальный дефолт: чужой текст (вебхуки, /say) не должен пинговать сервер
             allowed_mentions=discord.AllowedMentions(
                 everyone=False, roles=False, users=True
             ),
@@ -59,6 +58,11 @@ class CoolBot(commands.Bot):
 
         self.channel_creators: dict[int, int] = {}
         self.bot_created_channels: set[int] = set()
+        
+        # probably gonna fix voice data loose
+        self.channels_lock = asyncio.Lock()
+        self.targets_lock = asyncio.Lock()
+        
         self.webhook_service = WebhookService()
         self.command_cooldown = CooldownManager()
         self._discord_log_handler: DiscordLogHandler | None = None
