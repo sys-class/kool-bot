@@ -1,6 +1,9 @@
-# базовый образ закреплён по digest, а не только по тегу: тег 3.13-slim
-# подвижный, digest гарантирует тот же самый образ при каждой сборке
+# Digest закрепляет базовый образ, обновления Debian ставятся при сборке.
 FROM python:3.14-slim@sha256:cd89c30eda26ee911a4611b18680086e0ea42e6f5f8cbe653d07fa7958c9cec8
+
+RUN apt-get update \
+    && apt-get upgrade -y --with-new-pkgs \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 1000 --shell /bin/bash bot
 
