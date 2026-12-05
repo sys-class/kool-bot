@@ -64,7 +64,6 @@ class VoiceCog(commands.Cog):
                     try:
                         await member.move_to(voice_channel)
 
-                        # ЗАЩИЩЕННАЯ СЕКЦИЯ: мутация + сохранение
                         async with self.bot.channels_lock:
                             self.bot.channel_creators[voice_channel.id] = member.id
                             self.bot.bot_created_channels.add(voice_channel.id)
@@ -115,7 +114,6 @@ class VoiceCog(commands.Cog):
 
         channel_obj = self.bot.get_channel(channel.id)
         if not channel_obj:
-            # ЗАЩИЩЕННАЯ СЕКЦИЯ
             async with self.bot.channels_lock:
                 self.bot.bot_created_channels.discard(channel.id)
                 self.bot.channel_creators.pop(channel.id, None)
@@ -134,7 +132,6 @@ class VoiceCog(commands.Cog):
             log.exception("Cleanup error")
             return
 
-        # ЗАЩИЩЕННАЯ СЕКЦИЯ
         async with self.bot.channels_lock:
             self.bot.bot_created_channels.discard(channel.id)
             self.bot.channel_creators.pop(channel.id, None)
@@ -196,7 +193,6 @@ class VoiceCog(commands.Cog):
         channel_id = channel.id
         already_exists = False
 
-        # ЗАЩИЩЕННАЯ СЕКЦИЯ: проверяем и мутируем под локом
         async with self.bot.targets_lock:
             if guild_id not in TARGET_VOICE_CHANNELS:
                 TARGET_VOICE_CHANNELS[guild_id] = []
@@ -248,7 +244,6 @@ class VoiceCog(commands.Cog):
         channel_id = channel.id
         error_msg = None
 
-        # ЗАЩИЩЕННАЯ СЕКЦИЯ
         async with self.bot.targets_lock:
             if (
                 guild_id not in TARGET_VOICE_CHANNELS
